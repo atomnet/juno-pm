@@ -216,6 +216,47 @@ h1 {
   color: var(--text-muted);
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.inline-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.inline-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.inline-link-btn:disabled {
+  color: var(--text-muted);
+  cursor: wait;
+}
+
+.field-hint {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  min-height: 1rem;
+}
+
+.field-hint.error {
+  color: var(--red-text);
+}
+
+.field-hint.success {
+  color: #166534;
+}
+
 select,
 textarea,
 input[type="password"],

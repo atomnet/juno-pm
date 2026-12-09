@@ -164,14 +164,28 @@
             />
           </label>
 
-          <label class="field-group">
-            <span class="field-label">Model</span>
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="gemini-model">Model</label>
+              <button
+                id="fetch-models-btn"
+                class="inline-link-btn"
+                type="button"
+                title="Query Google's Gemini API for the exact models enabled on your key"
+              >
+                Fetch live models
+              </button>
+            </div>
             <select id="gemini-model">
-              <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended · fast &amp; low cost)</option>
-              <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fastest · lowest cost)</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro (Highest reasoning)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash (Recommended · fast &amp; low cost)</option>
+              <option value="gemini-3.8-flash-lite">gemini-3.8-flash-lite (Fastest · lowest cost)</option>
+              <option value="gemini-4-hydrogen">gemini-4-hydrogen (Gemini 4 · dependable &amp; grounded)</option>
+              <option value="gemini-4-carbon">gemini-4-carbon (Gemini 4 · high-capability reasoning)</option>
+              <option value="gemini-4-neon">gemini-4-neon (Gemini 4 · deep frontier reasoning)</option>
+              <option value="gemini-3.6-flash">gemini-3.6-flash (Stable Flash release)</option>
             </select>
-          </label>
+            <span id="models-fetch-status" class="field-hint" aria-live="polite"></span>
+          </div>
 
           <div class="modal-actions">
             <button id="gemini-clear-btn" class="secondary-btn" type="button">Use Demo Mode</button>

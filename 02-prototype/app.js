@@ -193,6 +193,7 @@ Create order and organization out of customer feedback, internal feedback, and s
   const STORAGE_KEY_STATE = "juno_prototype_state_v1";
   const STORAGE_KEY_GEMINI_KEY = "juno_gemini_api_key";
   const STORAGE_KEY_GEMINI_MODEL = "juno_gemini_model";
+  const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
   const LOW_PRIORITY_CATEGORY = "Low Priority / Out of Scope";
 
   // =========================================================================
@@ -270,6 +271,8 @@ Create order and organization out of customer feedback, internal feedback, and s
   const geminiApiKeyInput = document.getElementById("gemini-api-key");
   const geminiModelSelect = document.getElementById("gemini-model");
   const geminiClearBtn = document.getElementById("gemini-clear-btn");
+  const fetchModelsBtn = document.getElementById("fetch-models-btn");
+  const modelsFetchStatus = document.getElementById("models-fetch-status");
 
   // =========================================================================
   // Ticket ID Generation
@@ -304,7 +307,20 @@ Create order and organization out of customer feedback, internal feedback, and s
   }
 
   function getGeminiModel() {
-    return sessionStorage.getItem(STORAGE_KEY_GEMINI_MODEL) || "gemini-2.5-flash";
+    const saved = sessionStorage.getItem(STORAGE_KEY_GEMINI_MODEL);
+    if (saved && !/^gemini-(1\.|2\.)/i.test(saved)) {
+      const existsInSelect = Array.from(geminiModelSelect.options).some(
+        (opt) => opt.value === saved
+      );
+      if (!existsInSelect) {
+        const opt = document.createElement("option");
+        opt.value = saved;
+        opt.textContent = saved;
+        geminiModelSelect.appendChild(opt);
+      }
+      return saved;
+    }
+    return DEFAULT_GEMINI_MODEL;
   }
 
   function isLiveMode() {
@@ -314,7 +330,7 @@ Create order and organization out of customer feedback, internal feedback, and s
   function updateModeIndicator() {
     if (isLiveMode()) {
       modeBtn.classList.add("live");
-      modeLabel.textContent = `Gemini Live (${getGeminiModel().replace("gemini-", "")})`;
+      modeLabel.textContent = `Gemini Live (${getGeminiModel().replace(/^gemini-/, "")})`;
     } else {
       modeBtn.classList.remove("live");
       modeLabel.textContent = "Demo Mode";
@@ -324,6 +340,8 @@ Create order and organization out of customer feedback, internal feedback, and s
   function openGeminiModal() {
     geminiApiKeyInput.value = getGeminiKey();
     geminiModelSelect.value = getGeminiModel();
+    modelsFetchStatus.textContent = "";
+    modelsFetchStatus.className = "field-hint";
     modalBackdrop.hidden = false;
     modeBtn.setAttribute("aria-expanded", "true");
     geminiApiKeyInput.focus();
@@ -332,6 +350,100 @@ Create order and organization out of customer feedback, internal feedback, and s
   function closeGeminiModal() {
     modalBackdrop.hidden = true;
     modeBtn.setAttribute("aria-expanded", "false");
+  }
+
+  async function fetchAvailableGeminiModels() {
+    const apiKey = geminiApiKeyInput.value.trim() || getGeminiKey();
+    if (!apiKey) {
+      modelsFetchStatus.textContent = "Enter your Gemini API key above first to load your live models.";
+      modelsFetchStatus.className = "field-hint error";
+      geminiApiKeyInput.focus();
+      return;
+    }
+
+    fetchModelsBtn.disabled = true;
+    fetchModelsBtn.textContent = "Loading...";
+    modelsFetchStatus.textContent = "Querying Gemini API for available models...";
+    modelsFetchStatus.className = "field-hint";
+
+    try {
+      const response = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+        {
+          headers: { "x-goog-api-key": apiKey }
+        }
+      );
+
+      if (!response.ok) {
+        let errDetail = `HTTP ${response.status}`;
+        try {
+          const errJson = await response.json();
+          if (errJson && errJson.error && errJson.error.message) {
+            errDetail = errJson.error.message;
+          }
+        } catch (_) {
+          // ignore
+        }
+        throw new Error(errDetail);
+      }
+
+      const data = await response.json();
+      const rawModels = Array.isArray(data.models) ? data.models : [];
+
+      const excludedPattern = /(embedding|tts|image|live|aqa|vision|computer-use|robotics|veo|imagen|audio)/i;
+      const eligible = rawModels
+        .filter((m) => {
+          const id = (m.name || "").replace(/^models\//, "");
+          const methods = Array.isArray(m.supportedGenerationMethods)
+            ? m.supportedGenerationMethods
+            : [];
+          return (
+            id.startsWith("gemini-") &&
+            methods.includes("generateContent") &&
+            !excludedPattern.test(id)
+          );
+        })
+        .map((m) => ({
+          id: m.name.replace(/^models\//, ""),
+          displayName: m.displayName || m.name.replace(/^models\//, "")
+        }))
+        .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+
+      if (eligible.length === 0) {
+        throw new Error("No text-generation Gemini models were returned for this key.");
+      }
+
+      const previousValue = geminiModelSelect.value;
+      geminiModelSelect.innerHTML = "";
+      for (const m of eligible) {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent =
+          m.displayName && m.displayName.toLowerCase() !== m.id.toLowerCase()
+            ? `${m.id} (${m.displayName})`
+            : m.id;
+        geminiModelSelect.appendChild(opt);
+      }
+
+      if (eligible.some((m) => m.id === previousValue)) {
+        geminiModelSelect.value = previousValue;
+      } else {
+        const preferred =
+          eligible.find((m) => m.id === DEFAULT_GEMINI_MODEL) ||
+          eligible.find((m) => m.id.includes("flash")) ||
+          eligible[0];
+        geminiModelSelect.value = preferred.id;
+      }
+
+      modelsFetchStatus.textContent = `Loaded ${eligible.length} live Gemini models from your API key.`;
+      modelsFetchStatus.className = "field-hint success";
+    } catch (err) {
+      modelsFetchStatus.textContent = `Could not fetch models: ${err.message}`;
+      modelsFetchStatus.className = "field-hint error";
+    } finally {
+      fetchModelsBtn.disabled = false;
+      fetchModelsBtn.textContent = "Fetch live models";
+    }
   }
 
   // =========================================================================
@@ -1259,6 +1371,7 @@ Rules for mergeSuggestion:
 
   modeBtn.addEventListener("click", openGeminiModal);
   modalCloseBtn.addEventListener("click", closeGeminiModal);
+  fetchModelsBtn.addEventListener("click", fetchAvailableGeminiModels);
   modalBackdrop.addEventListener("click", (event) => {
     if (event.target === modalBackdrop) closeGeminiModal();
   });

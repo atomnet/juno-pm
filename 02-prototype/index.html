@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RocketShip Product Brief · Juno</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <main class="brief">
+      <header class="brief-header">
+        <div class="header-title-group">
+          <div class="eyebrow">Juno · AI Associate PM</div>
+          <h1>RocketShip Product Brief</h1>
+        </div>
+        <div class="header-controls">
+          <button
+            id="mode-btn"
+            class="mode-pill"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            title="Configure Gemini Live AI or use Demo Mode"
+          >
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span id="mode-label">Demo Mode</span>
+          </button>
+          <button id="reset-btn" class="ghost-btn" type="button" title="Reset brief to initial 7 tickets">
+            Reset
+          </button>
+        </div>
+      </header>
+
+      <!-- Add New Feedback Panel -->
+      <section class="composer-card" aria-label="Add new feedback">
+        <div class="composer-top">
+          <div class="composer-heading">
+            <h2>Add New Feedback</h2>
+            <p class="composer-sub">Creates a new ticket ID and runs Juno's Module 1 skill to refresh and categorize the brief.</p>
+          </div>
+          <span id="next-id-badge" class="next-id-badge" title="Ticket ID assigned on submit">Next ID: TKT-1054</span>
+        </div>
+
+        <form id="feedback-form" class="composer-form">
+          <div class="form-row">
+            <label class="field-group field-source">
+              <span class="field-label">Source channel</span>
+              <select id="feedback-source" name="source">
+                <option value="Support Ticket">Support Ticket (TKT)</option>
+                <option value="Customer Email">Customer Email (CUST)</option>
+                <option value="Customer Call">Customer Call (CUST)</option>
+                <option value="Internal · Sales (Slack)">Internal · Sales · Slack (SLACK)</option>
+                <option value="Internal · Customer Success (Slack)">Internal · CS · Slack (SLACK)</option>
+                <option value="Internal · Engineering (Slack)">Internal · Eng · Slack (SLACK)</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field-group">
+            <span class="field-label">Verbatim feedback</span>
+            <textarea
+              id="feedback-content"
+              name="content"
+              rows="3"
+              placeholder="Paste customer feedback, support ticket text, or an internal Slack note..."
+              required
+            ></textarea>
+          </label>
+
+          <div class="composer-actions">
+            <span id="composer-status" class="composer-status" role="status" aria-live="polite"></span>
+            <button id="submit-btn" class="primary-btn" type="submit">
+              <span class="btn-label">Add &amp; Refresh Brief</span>
+              <span class="btn-spinner" aria-hidden="true"></span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Status / Error Notification -->
+      <div id="alert-banner" class="alert-banner" hidden role="alert">
+        <div class="alert-text" id="alert-text"></div>
+        <div class="alert-actions" id="alert-actions"></div>
+      </div>
+
+      <!-- Merge Suggestion Card -->
+      <section id="merge-banner" class="merge-banner" hidden aria-label="Suggested ticket merge">
+        <div class="merge-header">
+          <span class="merge-tag">Merge Suggestion</span>
+          <span id="merge-pair" class="merge-pair"></span>
+        </div>
+        <p id="merge-reason" class="merge-reason"></p>
+        <div class="merge-preview">
+          <div class="merge-preview-label">Proposed brief bullet after merge</div>
+          <div id="merge-summary-preview" class="merge-preview-text"></div>
+          <div class="merge-note">
+            Merging consolidates into <strong id="merge-target-id"></strong> and preserves the verbatim record of all original tickets in its description.
+          </div>
+        </div>
+        <div class="merge-actions">
+          <button id="merge-accept-btn" class="primary-btn small" type="button">Merge Tickets</button>
+          <button id="merge-dismiss-btn" class="secondary-btn small" type="button">Keep Separate</button>
+        </div>
+      </section>
+
+      <!-- Synthesized Brief Sections -->
+      <div id="brief-sections" class="brief-sections" aria-live="polite"></div>
+
+      <footer class="brief-footer">
+        <span id="brief-stats">7 tickets · 3 categories</span>
+        <span>Powered by Juno's Module 1 skill · Click any citation to inspect original source</span>
+      </footer>
+    </main>
+
+    <!-- Expandable right-hand ticket viewer -->
+    <aside id="ticket-pane" class="ticket-pane" aria-hidden="true" aria-label="Cited ticket details">
+      <div class="pane-inner">
+        <div class="pane-header">
+          <div class="pane-meta">
+            <div class="pane-id-row">
+              <span id="pane-id" class="pane-id"></span>
+              <span id="pane-merged-badge" class="pane-merged-badge" hidden></span>
+            </div>
+            <span id="pane-source" class="pane-source"></span>
+          </div>
+          <button id="pane-close" class="pane-close" type="button" aria-label="Close ticket viewer">&times;</button>
+        </div>
+        <div id="pane-label" class="pane-label">Original Ticket Content</div>
+        <div id="pane-body" class="pane-body"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Gemini Live AI Configuration Dialog -->
+  <div id="gemini-modal-backdrop" class="modal-backdrop" hidden>
+    <div
+      id="gemini-modal"
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gemini-modal-title"
+    >
+      <div class="modal-header">
+        <h2 id="gemini-modal-title">Juno AI Engine · Gemini</h2>
+        <button id="modal-close-btn" class="pane-close" type="button" aria-label="Close settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Without an API key, Juno runs in zero-cost <strong>Demo Mode</strong> right in your browser. Add your own Gemini API key to invoke your exact Module 1 skill prompt live via Google's Gemini API.
+        </p>
+        <div class="security-callout">
+          <strong>Usage &amp; key safety:</strong> Your key is kept only in this browser tab's <code>sessionStorage</code> and sent directly to Gemini. Public visitors never have access to your key or quota.
+        </div>
+
+        <form id="gemini-config-form" class="modal-form">
+          <label class="field-group">
+            <span class="field-label">Gemini API Key</span>
+            <input
+              id="gemini-api-key"
+              type="password"
+              autocomplete="off"
+              placeholder="AIza..."
+            />
+          </label>
+
+          <label class="field-group">
+            <span class="field-label">Model</span>
+            <select id="gemini-model">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended · fast &amp; low cost)</option>
+              <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (Fastest · lowest cost)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (Highest reasoning)</option>
+            </select>
+          </label>
+
+          <div class="modal-actions">
+            <button id="gemini-clear-btn" class="secondary-btn" type="button">Use Demo Mode</button>
+            <button class="primary-btn" type="submit">Enable Gemini Live</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -16,6 +16,16 @@
         </div>
         <div class="header-controls">
           <button
+            id="chat-toggle-btn"
+            class="chat-toggle-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="chat-pane"
+            title="Toggle Juno Agent chat window"
+          >
+            Chat with Juno
+          </button>
+          <button
             id="mode-btn"
             class="mode-pill"
             type="button"
@@ -29,54 +39,102 @@
           <button id="reset-btn" class="ghost-btn" type="button" title="Reset brief to initial 7 tickets">
             Reset
           </button>
+          <button
+            id="debug-toggle-btn"
+            class="debug-toggle-btn"
+            type="button"
+            aria-pressed="false"
+            aria-controls="debug-panel"
+            title="Toggle Debug Mode to inspect Juno's harness rules, constraints, and live tool trace"
+          >
+            Debug
+          </button>
         </div>
       </header>
 
-      <!-- Add New Feedback Panel -->
-      <section class="composer-card" aria-label="Add new feedback">
-        <div class="composer-top">
-          <div class="composer-heading">
-            <h2>Add New Feedback</h2>
-            <p class="composer-sub">Creates a new ticket ID and runs Juno's Module 1 skill to refresh and categorize the brief.</p>
+      <!-- Harness Debug Inspector (hidden by default; toggled via top Debug button) -->
+      <section id="debug-panel" class="debug-panel" hidden aria-label="Juno Harness Debug Inspector">
+        <div class="debug-panel-header">
+          <div class="debug-panel-title-group">
+            <span class="debug-badge">Harness Debug</span>
+            <span class="debug-archetype">Single-Shot Assistant · PRD 6-Surface Config</span>
           </div>
-          <span id="next-id-badge" class="next-id-badge" title="Ticket ID assigned on submit">Next ID: TKT-1054</span>
+          <button id="debug-close-btn" class="ghost-btn small" type="button">Hide</button>
         </div>
-
-        <form id="feedback-form" class="composer-form">
-          <div class="form-row">
-            <label class="field-group field-source">
-              <span class="field-label">Source channel</span>
-              <select id="feedback-source" name="source">
-                <option value="Support Ticket">Support Ticket (TKT)</option>
-                <option value="Customer Email">Customer Email (CUST)</option>
-                <option value="Customer Call">Customer Call (CUST)</option>
-                <option value="Internal · Sales (Slack)">Internal · Sales · Slack (SLACK)</option>
-                <option value="Internal · Customer Success (Slack)">Internal · CS · Slack (SLACK)</option>
-                <option value="Internal · Engineering (Slack)">Internal · Eng · Slack (SLACK)</option>
-              </select>
-            </label>
+        <div id="debug-surfaces" class="debug-surfaces"></div>
+        <div class="debug-log-section">
+          <div class="debug-log-header">
+            <span>Live Harness Trace (Tools · Permissions · Verification)</span>
+            <button id="debug-log-clear-btn" class="inline-link-btn" type="button">Clear trace</button>
           </div>
-
-          <label class="field-group">
-            <span class="field-label">Verbatim feedback</span>
-            <textarea
-              id="feedback-content"
-              name="content"
-              rows="3"
-              placeholder="Paste customer feedback, support ticket text, or an internal Slack note..."
-              required
-            ></textarea>
-          </label>
-
-          <div class="composer-actions">
-            <span id="composer-status" class="composer-status" role="status" aria-live="polite"></span>
-            <button id="submit-btn" class="primary-btn" type="submit">
-              <span class="btn-label">Add &amp; Refresh Brief</span>
-              <span class="btn-spinner" aria-hidden="true"></span>
-            </button>
-          </div>
-        </form>
+          <div id="debug-log-list" class="debug-log-list"></div>
+        </div>
       </section>
+
+      <!-- Add New Feedback Panel (collapsed by default so Juno Agent leads) -->
+      <section id="composer-card" class="composer-card" aria-label="Add new feedback">
+        <button
+          id="composer-toggle"
+          class="composer-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="composer-body"
+        >
+          <div class="composer-heading">
+            <div class="composer-title-row">
+              <h2>Add New Feedback</h2>
+              <span class="composer-hint-pill">Manual form</span>
+            </div>
+            <p class="composer-sub">Or share feedback directly with Juno in chat to refresh the brief.</p>
+          </div>
+          <div class="composer-toggle-right">
+            <span id="next-id-badge" class="next-id-badge" title="Ticket ID assigned on submit">Next ID: TKT-1054</span>
+            <span class="composer-chevron" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path d="M4.5 6L8 9.5L11.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </div>
+        </button>
+
+        <div id="composer-body" class="composer-body" hidden>
+          <form id="feedback-form" class="composer-form">
+            <div class="form-row">
+              <label class="field-group field-source">
+                <span class="field-label">Source channel</span>
+                <select id="feedback-source" name="source">
+                  <option value="Support Ticket">Support Ticket (TKT)</option>
+                  <option value="Customer Email">Customer Email (CUST)</option>
+                  <option value="Customer Call">Customer Call (CUST)</option>
+                  <option value="Internal · Sales (Slack)">Internal · Sales · Slack (SLACK)</option>
+                  <option value="Internal · Customer Success (Slack)">Internal · CS · Slack (SLACK)</option>
+                  <option value="Internal · Engineering (Slack)">Internal · Eng · Slack (SLACK)</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field-group">
+              <span class="field-label">Verbatim feedback</span>
+              <textarea
+                id="feedback-content"
+                name="content"
+                rows="3"
+                placeholder="Paste customer feedback, support ticket text, or an internal Slack note..."
+                required
+              ></textarea>
+            </label>
+
+            <div class="composer-actions">
+              <button id="submit-btn" class="primary-btn" type="submit">
+                <span class="btn-label">Add &amp; Refresh Brief</span>
+                <span class="btn-spinner" aria-hidden="true"></span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <div id="composer-status" class="composer-status" role="status" aria-live="polite"></div>
 
       <!-- Status / Error Notification -->
       <div id="alert-banner" class="alert-banner" hidden role="alert">
@@ -130,6 +188,87 @@
         <div id="pane-body" class="pane-body"></div>
       </div>
     </aside>
+
+    <!-- Module 3: Juno Agentic Conduit Chat Window -->
+    <aside id="chat-pane" class="chat-pane" aria-hidden="true" aria-label="Chat with Juno">
+      <div class="chat-inner">
+        <div class="chat-header">
+          <div class="chat-title-group">
+            <div class="chat-title-row">
+              <h2>Juno Agent</h2>
+              <button
+                id="chat-mode-badge"
+                class="chat-mode-badge"
+                type="button"
+                title="Configure Gemini API key or Demo Mode"
+              >
+                Demo Mode
+              </button>
+            </div>
+            <p class="chat-subtitle">Ask about feedback or update the brief</p>
+          </div>
+          <div class="chat-header-actions">
+            <button
+              id="chat-prefs-btn"
+              class="ghost-btn small"
+              type="button"
+              aria-expanded="false"
+              aria-controls="chat-prefs-panel"
+              title="View or manage saved preferences"
+            >
+              Prefs
+            </button>
+            <button id="chat-clear-btn" class="ghost-btn small" type="button" title="Clear chat conversation">
+              Clear
+            </button>
+            <button id="chat-close-btn" class="pane-close" type="button" aria-label="Close chat window">&times;</button>
+          </div>
+        </div>
+
+        <div id="chat-prefs-panel" class="chat-prefs-panel" hidden>
+          <div class="prefs-panel-header">
+            <span>Saved Preferences <span class="debug-only">(180d TTL · Human outranks model)</span></span>
+            <button id="chat-prefs-clear-btn" class="inline-link-btn" type="button" hidden>Clear all</button>
+          </div>
+          <div id="chat-prefs-list" class="prefs-list"></div>
+        </div>
+
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"></div>
+
+        <div id="chat-suggestions" class="chat-suggestions" aria-label="Example prompts">
+          <button type="button" class="chat-suggestion-chip" data-prompt="Summarize the current brief">
+            Summarize the brief
+          </button>
+          <button type="button" class="chat-suggestion-chip" data-prompt="Which tickets mention SSO?">
+            Tickets mentioning SSO
+          </button>
+          <button type="button" class="chat-suggestion-chip" data-prompt="Open TKT-1042">
+            Open TKT-1042
+          </button>
+          <button
+            type="button"
+            class="chat-suggestion-chip"
+            data-prompt="Add ticket: Large CSV exports over 15,000 rows keep timing out in analytics."
+          >
+            Add feedback via chat
+          </button>
+        </div>
+
+        <form id="chat-form" class="chat-input-form">
+          <textarea
+            id="chat-input"
+            class="chat-input"
+            rows="1"
+            placeholder="Ask Juno or share new feedback..."
+            aria-label="Message Juno"
+            required
+          ></textarea>
+          <button id="chat-send-btn" class="primary-btn small chat-send-btn" type="submit">
+            Send
+          </button>
+        </form>
+      </div>
+    </aside>
   </div>
 
   <!-- Gemini Live AI Configuration Dialog -->
@@ -147,7 +286,7 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          Without an API key, Juno runs in zero-cost <strong>Demo Mode</strong> right in your browser. Add your own Gemini API key to invoke your exact Module 1 skill prompt live via Google's Gemini API.
+          Without an API key, Juno runs in zero-cost <strong>Demo Mode</strong> right in your browser. Add your own Gemini API key to invoke Juno's Module 1 skill and Module 3 agent chat live via Google's Gemini API.
         </p>
         <div class="security-callout">
           <strong>Usage &amp; key safety:</strong> Your key is kept only in this browser tab's <code>sessionStorage</code> and sent directly to Gemini. Public visitors never have access to your key or quota.
@@ -197,5 +336,6 @@
   </div>
 
   <script src="app.js"></script>
+  <script src="juno-agent.js"></script>
 </body>
 </html>

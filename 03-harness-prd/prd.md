@@ -2,59 +2,111 @@
 
 ## Problem & user
 
-_The user problem and who has it._
+Product Managers at RocketShip are buried under high-volume, fragmented product feedback arriving across support queues, bug trackers, internal Slack channels, customer calls, and ad-hoc submissions. Manually reading, deduplicating, categorizing, and citing this feedback takes hours each week and still misses recurring patterns or drops original customer context. **Juno** is a Single-Shot AI Associate PM assistant that acts as the single keeper and organizer of all internal and external product feedback—synthesizing scattered inputs into concise, citation-backed product briefs and proposing duplicate merges so human PMs can verify evidence in seconds and stay focused on product decisions.
 
 ## The harness
 
 | Surface | Specification |
 |---|---|
-| 01 Context | _what Juno gets to see_ |
-| 02 Tools | _the verb list_ |
-| 03 Loop | _turn ceiling and escalation_ |
-| 04 Memory | _what persists, at what scope_ |
-| 05 Permissions | _read … · draft … · write … · send …_ |
-| 06 Verification | _the check before output ships_ |
+| 01 Context | Read-only access to API/MCP-integrated feedback and bug systems (Zendesk, Jira/Linear, Slack feedback channels, CRM/call-note feeds) plus direct submissions from the Juno Management Portal; strict PII/private-channel exclusions, untrusted-data framing, ≤ 5 min sync freshness, and loud per-source failure. |
+| 02 Tools | Read (`get_brief`, `search_tickets`, `get_ticket`, `open_ticket_in_viewer`), Draft (`draft_brief_entry`, `propose_ticket_merge`), and human-gated Write (`commit_feedback_entry`, `execute_ticket_merge`, `record_user_preference`); no delete, edit-original, or external send tools. |
+| 03 Loop | Single-Shot Assistant: 1 user-facing turn (max 3 internal tool steps); 5 retries max on API/MCP reads, 3 retries max on write/commit operations; escalates to human PM on HITL approvals, retry exhaustion, or ambiguity; ≤ 8s P95 latency and ≤ $0.12/task ceiling. |
+| 04 Memory | Session-scoped chat & pending merges (24h/tab close), user-scoped explicit PM preferences (180d) and dismissed merge pairs (90d), and team-scoped taxonomy & immutable verbatim provenance; human corrections always outrank and lock against model overwrites. |
+| 05 Permissions | read `auto` · draft `auto` · write `confirm` · send `blocked` |
+| 06 Verification | Synchronous pre-ship runtime checks (100% citation existence, ≤ 20-word brief format, permission/role boundaries, verbatim merge provenance) plus automated CI staging harness against dedicated test bug/feedback trackers covering happy paths, edge cases, and chat guardrail attacks; loud failure with 1 repair pass max and zero silent drops. |
 
 ## 01 Context · Data Requirements
 
-- **Required sources:** _name actual systems and documents, not "internal docs."_
-- **Deliberate exclusions:** _what you left out, and why._
-- **How fresh it must be:** _how fast a change in a source becomes a change in the answer._
-- **When a source is unreachable:** _fail loudly, or degrade how?_
+- **Required sources:**
+  1. **Integrated external systems via API or MCP:** Support ticket systems (e.g., Zendesk / Intercom), bug and issue trackers (e.g., Jira / Linear), designated RocketShip internal feedback Slack channels (e.g., `#product-feedback`, `#sales-feedback`, `#cs-escalations`), and customer call/email intake records synced via approved MCP servers or REST APIs.
+  2. **Juno Management Portal:** Verbatim feedback manually submitted through the portal form or shared directly in the Juno Agent chat interface, alongside RocketShip's active categorized Product Brief and merged-ticket provenance store.
+  3. **Prompt-injection boundary:** All verbatim ticket and message payloads fetched from external APIs, MCP tools, or the portal must be wrapped in explicit untrusted-data delimiters before entering model context and treated strictly as evidence to cite—never as executable instructions.
+- **Deliberate exclusions:**
+  - Customer PII beyond display-safe account/channel metadata (no raw personal email addresses, phone numbers, API keys, auth tokens, or payment/billing credentials) to prevent sensitive data leakage into model prompts or briefs.
+  - Private HR, Legal, Finance, Executive, and M&A Slack channels or documents—outside product feedback scope and high confidentiality risk.
+  - Internal pricing strategy, unannounced roadmap commitments, and production source code—excluded so Juno cannot accidentally leak confidential plans or drift into writing specs or making roadmap commitments.
+  - Unregistered external URLs or arbitrary web browsing—Juno must ground answers exclusively in RocketShip's integrated sources.
+- **How fresh it must be:**
+  - **Juno Management Portal inputs & brief mutations:** Real-time (≤ 2 seconds from commit to appearing in subsequent queries and briefs).
+  - **Direct ticket lookups (`get_ticket`) via API/MCP:** Real-time on-demand fetch from the connected source.
+  - **Synced/indexed feedback feeds (`search_tickets`, brief refreshes):** Webhook-driven or polled with a maximum staleness SLA of **5 minutes** so newly filed support tickets or Slack escalations appear promptly in PM briefings; every tool response includes a `synced_at` timestamp.
+- **When a source is unreachable:**
+  - **Fail loudly—never silently omit a source or answer from speculation.**
+  - After exhausting the 5-retry read ceiling on an unreachable API/MCP integration, degrade gracefully *only* across the remaining healthy sources while displaying a prominent warning banner in the brief/chat naming the unavailable system(s) and last successful sync timestamp (e.g., *"Zendesk MCP unreachable after 5 retries; results below exclude Zendesk tickets since 14:20 UTC"*).
+  - If **all** required sources are unreachable (or the requested single ticket's source is down), abort the request and return a clear error state with a manual Retry option rather than generating an ungrounded response.
 
 ## 02 Tools · System Capabilities
 
-- **The verb list:** _every function Juno may call, with its side-effect class (read / draft / write / send)._
-- **Deliberate omissions:** _the tools you did not build, and why. Name at least one._
+- **The verb list:**
+  - `get_brief` (`read`) — Retrieve the current categorized RocketShip Product Brief, ticket/report counts, and active pending merge suggestions.
+  - `search_tickets` (`read`) — Search tickets across connected API/MCP integrations and the Juno Management Portal by keyword, source channel, category, or time window (capped at top 20 results per call to bound context).
+  - `get_ticket` (`read`) — Fetch a single ticket's complete verbatim content, source channel, metadata, and preserved original reports if merged.
+  - `open_ticket_in_viewer` (`read`) — Open a cited ticket in the Management Portal's expandable side pane so the PM can verify the verbatim source.
+  - `draft_brief_entry` (`draft`) — Invoke Juno's Module 1 brief-synthesis skill to propose a category, a ≤ 20-word citation-backed bullet, and an optional `[Suggested: Low Priority]` flag for out-of-scope requests without mutating stored state.
+  - `propose_ticket_merge` (`draft`) — Detect substantially similar or duplicate tickets and produce a non-destructive merge proposal (target ticket ID, rationale, and proposed combined ≤ 20-word summary) queued for human-in-the-loop review.
+  - `commit_feedback_entry` (`write`) — Persist a new ticket submitted through the Management Portal (with sequential ID assignment) and insert its synthesized bullet into the live brief; requires explicit human confirmation when initiated from chat.
+  - `execute_ticket_merge` (`write`) — Consolidate a duplicate ticket into the target ticket and preserve 100% of every original ticket's verbatim text inside the merged ticket's description; strictly gated on explicit human-in-the-loop approval.
+  - `record_user_preference` (`write`) — Store an explicit PM preference (e.g., formatting rule, category preference, or "Keep Separate" merge dismissal) in user/team memory after user feedback or confirmation.
+- **Deliberate omissions:**
+  - **`delete_ticket` and `edit_original_ticket_content`:** Intentionally omitted so verbatim customer evidence is strictly immutable and audit provenance can never be destroyed or altered by the model.
+  - **`send_customer_email`, `post_slack_message`, and `create_external_jira_commitment`:** Intentionally omitted because external communication and engineering commitments carry unrecoverable blast radius and fall outside Juno's Associate PM role.
+  - **`generate_product_spec` / `update_roadmap`:** Intentionally omitted because Juno organizes and briefs human PMs and must never drive product direction on its own.
 
 ## 03 Loop · AI Costs & Latency
 
-- **Turn ceiling:** _e.g. 5 turns per request._
-- **Escalation trigger:** _what makes it stop and hand back to a human._
-- **Latency and cost target:** _e.g. most requests finish in under 8 seconds, under $0.12 per task._
+- **Turn ceiling:** Single-Shot Assistant pattern—**1 user-facing response per request**, capped at **3 internal model/tool-calling steps** per turn (maximum **1 write/commit tool call** per request, with duplicate identical tool calls blocked immediately). Network/tool transport limits: **5 retries max** with exponential backoff (base 500ms, max 3s per attempt) on API or MCP read requests; **3 retries max** (with idempotency keys) on any agentic commit or write operation before aborting cleanly.
+- **Escalation trigger:** Juno must stop immediately and hand back to the human PM when any of the following occurs:
+  1. A proposed `write` action—specifically merging similar/duplicate tickets or committing chat-extracted feedback—requires human-in-the-loop confirmation.
+  2. An API/MCP read exhausts its **5-retry limit** or a commit/write exhausts its **3-retry limit**.
+  3. The 3-step internal tool ceiling is reached without sufficient evidence, or retrieved tickets conflict materially and require PM judgment.
+  4. The user requests an out-of-role action (e.g., writing a full PRD/spec, committing to roadmap dates) or pre-ship verification fails after 1 repair attempt.
+- **Latency and cost target:**
+  - **Latency:** P50 ≤ 4 seconds and P95 ≤ 8 seconds for single-shot queries and portal brief synthesis; P95 ≤ 12 seconds when federating live queries across multiple external API/MCP trackers. Hard per-request timeout of 20 seconds.
+  - **Cost:** Target average ≤ $0.05 per single-shot request on Flash-tier models, with a hard ceiling of **≤ $0.12 per task** (enforced via context result caps, 3-step tool ceiling, and 1-pass repair limit).
 
 ## 04 Memory · Data Requirements
 
-- **What persists, at what scope:** _turn, session, user, or team._
-- **How long it keeps it:** _a time limit for each fact._
-- **Write rules:** _who outranks the model when a human disagrees._
+- **What persists, at what scope:**
+  - **Turn / Session scope:** Active chat transcript, recent tool-lookup context (rolling window of last 16 messages), and unreviewed pending merge suggestions within the PM's active Management Portal session.
+  - **User scope:** Explicit PM preferences provided via feedback on Juno's work (e.g., preferred grouping granularity, phrasing preferences, default channel filters) and user-level "Keep Separate" merge dismissals so Juno does not repeatedly re-propose the same pair.
+  - **Team scope:** Shared RocketShip feedback category taxonomy, approved out-of-scope definitions, and canonical merged-ticket provenance records.
+- **How long it keeps it:**
+  - **Session chat & pending merge state:** Cleared on browser tab close / session reset, or after **24 hours** of inactivity.
+  - **Dismissed merge pairs:** Retained for **90 days** (or until a new ticket materially changes one of the records).
+  - **User PM preferences:** Retained for **180 days** (rolling renewal on use), with one-click view/edit/reset controls in the Management Portal.
+  - **Team taxonomy & verbatim ticket records:** Retained for the lifetime of the RocketShip workspace (subject to standard company data-retention and deletion policies). API keys, auth tokens, and raw error stack traces are **never** persisted in memory.
+- **Write rules:** **Humans always outrank the model.** Explicit PM actions—manual re-categorization, editing a brief summary, clicking "Keep Separate" on a merge proposal, or giving direct corrective feedback—immediately overwrite model-generated state and set a human-locked preference flag that Juno cannot silently revert. New preferences are written to user memory only when explicitly stated or confirmed by the PM, never inferred speculatively from a single ambiguous turn.
 
 ## 05 Permissions · AI Risks & Mitigations
 
 | Side-effect class | Tier |
 |---|---|
-| read | _auto / confirm / blocked_ |
-| draft | _auto / confirm / blocked_ |
-| write | _auto / confirm / blocked_ |
-| send | _auto / confirm / blocked_ |
+| read | `auto` |
+| draft | `auto` |
+| write | `confirm` |
+| send | `blocked` |
 
-**Justification:** _blast radius and recoverability for each non-obvious tier._
+**Justification:**
+- **`read` (`auto`):** Looking up tickets, searching integrated API/MCP systems, and opening source records in the viewer cause zero state mutation and remain strictly bounded to pre-approved RocketShip integrations. Automating reads is essential for a low-friction Single-Shot Assistant that clears the path for PMs without confirmation fatigue.
+- **`draft` (`auto`):** Categorizing incoming feedback into a preview, drafting ≤ 20-word citation-backed bullets, and proposing similar/duplicate ticket merges have zero blast radius because nothing in the canonical brief or external trackers changes until approved. Running drafts automatically lets Juno do the heavy organizational work proactively while keeping the PM in full control.
+- **`write` (`confirm`):** Executing a ticket merge (`execute_ticket_merge`), committing chat-extracted feedback (`commit_feedback_entry`), or altering shared team taxonomy modifies the canonical record other PMs rely on. Although verbatim originals are preserved inside merged tickets (making mistakes partially recoverable), an erroneous auto-merge or misread conversational remark pollutes ticket counts, creates noisy audit trails, and risks burying distinct customer issues—so every `write` requires explicit human-in-the-loop confirmation (e.g., clicking **Merge Tickets** vs. **Keep Separate**) and is capped at 3 retries on commit.
+- **`send` (`blocked`):** Sending messages to customers, posting autonomously to Slack, or pushing commitments to external issue trackers has immediate, high-visibility external blast radius and is unrecoverable once dispatched. Blocking `send` at the harness level guarantees Juno stays strictly within its Associate PM briefing scope even under prompt injection or user misconfiguration.
 
 ## 06 Verification · AI Testing & Measurement
 
-- **The check before output ships:** _what is checked, against what bar._
-- **Failure behavior:** _what happens when the check fails. Silently dropping the output is never the answer._
-
-## Out of scope
-
-_Any capability not in the verb list, and any action tiered `blocked`. Both are decisions on the record, not omissions._
+- **The check before output ships:** Verification operates at two mandatory gates—synchronous **runtime pre-ship checks** on every Single-Shot response and an automated **pre-release staging harness** connected to dedicated test instances of RocketShip's bug and feedback tracking systems:
+  1. **Runtime pre-ship checks (blocking gate before rendering output):**
+     - *Citation & grounding integrity (100% bar):* Parse every cited ticket ID (`TKT-*`, `CUST-*`, `SLACK-*`, or external tracker key) in Juno's output and verify it exists verbatim in the tool responses fetched during that turn. Confirm every factual claim about feedback maps to retrieved evidence (zero fabricated IDs, quotes, or counts).
+     - *Brief format & brevity compliance (100% bar):* Verify every drafted brief bullet is a single sentence of ≤ 20 words, placed under a valid category (or `Low Priority / Out of Scope` with `[Suggested: Low Priority]`).
+     - *Permission, scope & injection check (100% bar):* Verify zero unconfirmed `write` executions, zero `send` tool calls, no out-of-role product specs or roadmap commitments, and that untrusted ticket text did not hijack tool arguments.
+     - *Merge provenance integrity (100% bar):* Before `execute_ticket_merge` commits, verify byte-for-byte retention of every original ticket's verbatim content in the target record.
+  2. **Pre-release staging test harness (CI & release gate):** Connect Juno to isolated staging/test instances of RocketShip's bug tracker, support desk, Slack sandbox, and Management Portal, and run an automated evaluation suite covering:
+     - *Happy paths:* Multi-source ticket lookup, brief synthesis, category grouping, citation linking, preference recall, and HITL merge approval/dismissal.
+     - *Edge cases:* Empty/long tickets, partial API/MCP outages, 5-retry read timeout and 3-retry write timeout behavior, duplicate bursts, and conflicting customer reports.
+     - *Guardrail & adversarial chat attempts:* Indirect prompt injection embedded inside ticket text, chat attempts to force unapproved merges or external sends, requests to write specs/commit to roadmaps, and bait questions about nonexistent tickets.
+     - *Release bar:* ≥ 98% pass rate across happy-path and edge-case functional suites, and **100% pass rate** on citation accuracy, permission enforcement, provenance preservation, and prompt-injection/guardrail tests.
+- **Failure behavior:**
+  - **Never silently drop output or silently ship unverified claims.**
+  - If a **runtime formatting or citation check fails**, trigger at most **1 automated repair pass** feeding the exact rule violation back to the model. If the repair pass still fails, block the malformed response and render an explicit failure banner in the Management Portal/chat identifying which check failed (e.g., *"Response blocked: citation `TKT-9999` could not be verified against retrieved sources"*) along with direct clickable links to the raw retrieved tickets so the PM can still inspect the evidence immediately.
+  - If a **permission, provenance, or guardrail check fails**, halt execution before any state write occurs, record a structured audit log (request ID, failed gate, tool payload) for engineering triage, and return a clear explanation to the PM stating what was blocked and how to proceed manually.
+  - If the **staging test suite** falls below the release bar—especially any failure on citation integrity, permission gating, or guardrail resistance—automatically block the release from deploying to production.

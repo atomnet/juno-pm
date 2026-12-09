@@ -191,10 +191,62 @@ Create order and organization out of customer feedback, internal feedback, and s
   };
 
   const STORAGE_KEY_STATE = "juno_prototype_state_v1";
+  const STORAGE_KEY_DISMISSED_MERGES = "juno_dismissed_merges_v1";
   const STORAGE_KEY_GEMINI_KEY = "juno_gemini_api_key";
   const STORAGE_KEY_GEMINI_MODEL = "juno_gemini_model";
   const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
   const LOW_PRIORITY_CATEGORY = "Low Priority / Out of Scope";
+  const DISMISSED_MERGE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days per PRD Memory spec
+
+  let lastSyncedAt = new Date().toISOString();
+
+  // =========================================================================
+  // Dismissed Merge Pairs (90-day TTL · Human Outranks Model)
+  // =========================================================================
+  function normalizeMergePairKey(idA, idB) {
+    return [String(idA || "").trim().toUpperCase(), String(idB || "").trim().toUpperCase()]
+      .sort()
+      .join("::");
+  }
+
+  function loadDismissedMerges() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_DISMISSED_MERGES);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const now = Date.now();
+      return parsed.filter((entry) => entry && entry.key && (!entry.expiresAt || entry.expiresAt > now));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveDismissedMerges(list) {
+    try {
+      localStorage.setItem(STORAGE_KEY_DISMISSED_MERGES, JSON.stringify(list));
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  function recordDismissedMergePair(idA, idB) {
+    const key = normalizeMergePairKey(idA, idB);
+    const list = loadDismissedMerges().filter((entry) => entry.key !== key);
+    list.push({
+      key,
+      pair: [String(idA).toUpperCase(), String(idB).toUpperCase()],
+      dismissedAt: new Date().toISOString(),
+      expiresAt: Date.now() + DISMISSED_MERGE_TTL_MS,
+      lockedByHuman: true
+    });
+    saveDismissedMerges(list);
+  }
+
+  function isMergePairDismissed(idA, idB) {
+    const key = normalizeMergePairKey(idA, idB);
+    return loadDismissedMerges().some((entry) => entry.key === key);
+  }
 
   // =========================================================================
   // State Management
@@ -219,6 +271,7 @@ Create order and organization out of customer feedback, internal feedback, and s
   }
 
   function saveState() {
+    lastSyncedAt = new Date().toISOString();
     try {
       sessionStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(state));
     } catch (_) {
@@ -234,6 +287,9 @@ Create order and organization out of customer feedback, internal feedback, and s
   // =========================================================================
   const briefSectionsEl = document.getElementById("brief-sections");
   const briefStatsEl = document.getElementById("brief-stats");
+  const composerCard = document.getElementById("composer-card");
+  const composerToggleBtn = document.getElementById("composer-toggle");
+  const composerBody = document.getElementById("composer-body");
   const feedbackForm = document.getElementById("feedback-form");
   const sourceSelect = document.getElementById("feedback-source");
   const contentInput = document.getElementById("feedback-content");
@@ -335,6 +391,14 @@ Create order and organization out of customer feedback, internal feedback, and s
       modeBtn.classList.remove("live");
       modeLabel.textContent = "Demo Mode";
     }
+    window.dispatchEvent(
+      new CustomEvent("juno:modechange", {
+        detail: {
+          live: isLiveMode(),
+          model: getGeminiModel()
+        }
+      })
+    );
   }
 
   function openGeminiModal() {
@@ -566,7 +630,8 @@ Rules for mergeSuggestion:
     if (
       result.mergeSuggestion &&
       result.mergeSuggestion.targetTicketId &&
-      state.tickets[result.mergeSuggestion.targetTicketId]
+      state.tickets[result.mergeSuggestion.targetTicketId] &&
+      !isMergePairDismissed(newTicket.id, result.mergeSuggestion.targetTicketId)
     ) {
       mergeSuggestion = {
         targetTicketId: result.mergeSuggestion.targetTicketId,
@@ -887,6 +952,7 @@ Rules for mergeSuggestion:
     let bestMatch = null;
 
     for (const existing of Object.values(state.tickets)) {
+      if (isMergePairDismissed(newTicket.id, existing.id)) continue;
       const { score, shared } = computeSimilarity(newTicket.content, existing.content);
       // Require meaningful conceptual overlap (at least 2 shared domain concepts or strong score)
       const isStrongMatch =
@@ -1020,17 +1086,32 @@ Rules for mergeSuggestion:
     return `${header}\n\n${entries.join("\n\n")}`;
   }
 
-  function executePendingMerge() {
-    const merge = state.pendingMerge;
-    if (!merge) return;
+  function verifyMergeProvenance(combinedOriginals, mergedContent) {
+    if (!Array.isArray(combinedOriginals) || combinedOriginals.length < 2) {
+      return { ok: false, reason: "Merge must preserve at least two original ticket records." };
+    }
+    for (const orig of combinedOriginals) {
+      if (!mergedContent.includes(orig.content)) {
+        return {
+          ok: false,
+          reason: `Provenance verification failed: verbatim content of ${orig.id} was missing from merged record.`
+        };
+      }
+    }
+    return { ok: true };
+  }
 
-    const targetTicket = state.tickets[merge.targetTicketId];
-    const sourceTicket = state.tickets[merge.newTicketId];
+  function performTicketMerge(sourceTicketId, targetTicketId, mergedSummary) {
+    const targetTicket = state.tickets[targetTicketId];
+    const sourceTicket = state.tickets[sourceTicketId];
     if (!targetTicket || !sourceTicket) {
-      state.pendingMerge = null;
-      saveState();
-      renderAll();
-      return;
+      return {
+        merged: false,
+        reason: `Cannot merge: ${!sourceTicket ? sourceTicketId : targetTicketId} no longer exists in the brief.`
+      };
+    }
+    if (targetTicket.id === sourceTicket.id) {
+      return { merged: false, reason: "Cannot merge a ticket into itself." };
     }
 
     // Preserve verbatim record of every original ticket inside the target ticket's description
@@ -1043,8 +1124,16 @@ Rules for mergeSuggestion:
       : [{ id: sourceTicket.id, source: sourceTicket.source, content: sourceTicket.content }];
 
     const combinedOriginals = [...targetOriginals, ...sourceOriginals];
+    const nextMergedContent = formatMergedDescription(combinedOriginals);
+
+    // PRD 06 Verification gate: 100% verbatim provenance check before state mutation
+    const provenanceCheck = verifyMergeProvenance(combinedOriginals, nextMergedContent);
+    if (!provenanceCheck.ok) {
+      return { merged: false, reason: provenanceCheck.reason };
+    }
+
     targetTicket.originals = combinedOriginals;
-    targetTicket.content = formatMergedDescription(combinedOriginals);
+    targetTicket.content = nextMergedContent;
 
     // Consolidate sources label cleanly
     const uniqueSources = [...new Set(combinedOriginals.map((o) => o.source))];
@@ -1053,7 +1142,7 @@ Rules for mergeSuggestion:
         ? `${uniqueSources[0]} (Merged)`
         : `Merged · ${uniqueSources.length} channels`;
 
-    // Remove the newly created ticket's standalone bullet (and remove empty category if needed)
+    // Remove the source ticket's standalone bullet (and remove empty category if needed)
     for (let cIdx = state.categories.length - 1; cIdx >= 0; cIdx--) {
       const cat = state.categories[cIdx];
       cat.items = cat.items.filter((item) => {
@@ -1070,14 +1159,21 @@ Rules for mergeSuggestion:
 
     // Update target ticket's bullet summary with the merged summary
     const targetLoc = findBulletContainingTicket(targetTicket.id);
-    if (targetLoc && merge.mergedSummary) {
-      targetLoc.item.summary = merge.mergedSummary;
+    if (targetLoc && mergedSummary) {
+      targetLoc.item.summary = enforceWordLimit(mergedSummary, 20);
     }
 
     // Delete standalone source ticket record (its full verbatim text now lives inside targetTicket)
     delete state.tickets[sourceTicket.id];
 
-    state.pendingMerge = null;
+    if (
+      state.pendingMerge &&
+      (state.pendingMerge.newTicketId === sourceTicket.id ||
+        state.pendingMerge.targetTicketId === sourceTicket.id)
+    ) {
+      state.pendingMerge = null;
+    }
+
     state.lastUpdatedTicketId = targetTicket.id;
     state.lastAddedCategory = null;
     saveState();
@@ -1086,18 +1182,42 @@ Rules for mergeSuggestion:
     // Immediately open the merged ticket in the side pane so the PM can verify the preserved originals
     openTicketPane(targetTicket.id);
     setComposerStatus(
-      `Merged ${merge.newTicketId} into ${targetTicket.id}. Both original reports are preserved in ${targetTicket.id}'s description.`,
+      `Merged ${sourceTicket.id} into ${targetTicket.id}. All ${combinedOriginals.length} original reports are preserved verbatim in ${targetTicket.id}'s description.`,
       true
     );
+
+    return {
+      merged: true,
+      mergedFrom: sourceTicket.id,
+      mergedInto: targetTicket.id,
+      preservedOriginals: combinedOriginals.length
+    };
+  }
+
+  function executePendingMerge() {
+    const merge = state.pendingMerge;
+    if (!merge) return;
+
+    const result = performTicketMerge(merge.newTicketId, merge.targetTicketId, merge.mergedSummary);
+    if (!result.merged) {
+      state.pendingMerge = null;
+      saveState();
+      renderAll();
+      showAlert(result.reason);
+    }
   }
 
   function dismissPendingMerge() {
     if (!state.pendingMerge) return;
     const { newTicketId, targetTicketId } = state.pendingMerge;
+    recordDismissedMergePair(newTicketId, targetTicketId);
     state.pendingMerge = null;
     saveState();
     renderMergeBanner();
-    setComposerStatus(`Kept ${newTicketId} and ${targetTicketId} as separate tickets.`, false);
+    setComposerStatus(
+      `Kept ${newTicketId} and ${targetTicketId} as separate tickets.`,
+      false
+    );
   }
 
   // =========================================================================
@@ -1305,37 +1425,73 @@ Rules for mergeSuggestion:
   // =========================================================================
   // Submit Flow
   // =========================================================================
+  async function draftSkillIngestion(source, content, forceDemo) {
+    const validSources = Array.from(sourceSelect.options).map((o) => o.value);
+    const normalizedSource = validSources.includes(source) ? source : "Support Ticket";
+    const useLive = isLiveMode() && !forceDemo;
+    const tentativeId = peekNextTicketId(normalizedSource);
+    const candidateTicket = { id: tentativeId, source: normalizedSource, content };
+
+    const analysis = useLive
+      ? await analyzeWithGemini(candidateTicket)
+      : await analyzeWithDemo(candidateTicket);
+
+    return {
+      tentativeId,
+      source: normalizedSource,
+      content,
+      analysis,
+      modeUsed: useLive ? "Gemini Live" : "Demo Mode"
+    };
+  }
+
+  function commitDraftedFeedback(draft) {
+    const committedId = allocateTicketId(draft.source);
+    const committedTicket = {
+      id: committedId,
+      source: draft.source,
+      content: draft.content
+    };
+    const analysis = {
+      ...draft.analysis,
+      mergeSuggestion: draft.analysis.mergeSuggestion
+        ? { ...draft.analysis.mergeSuggestion, newTicketId: committedId }
+        : null
+    };
+
+    insertFeedbackIntoBrief(committedTicket, analysis);
+    renderAll();
+
+    return {
+      ticket: committedTicket,
+      analysis,
+      modeUsed: draft.modeUsed || (isLiveMode() ? "Gemini Live" : "Demo Mode")
+    };
+  }
+
+  async function runSkillIngestion(source, content, forceDemo) {
+    const draft = await draftSkillIngestion(source, content, forceDemo);
+    return commitDraftedFeedback(draft);
+  }
+
   async function processNewFeedback(source, content, forceDemo) {
     hideAlert();
     setLoading(true);
     setComposerStatus("Creating ticket and running Juno's Module 1 skill...", false);
 
-    const useLive = isLiveMode() && !forceDemo;
-    const tentativeId = peekNextTicketId(source);
-    const candidateTicket = { id: tentativeId, source, content };
-
     try {
-      const analysis = useLive
-        ? await analyzeWithGemini(candidateTicket)
-        : await analyzeWithDemo(candidateTicket);
-
-      // Allocate the ID only after synthesis succeeds
-      const committedId = allocateTicketId(source);
-      const committedTicket = { id: committedId, source, content };
-      if (analysis.mergeSuggestion) {
-        analysis.mergeSuggestion.newTicketId = committedId;
-      }
-
-      insertFeedbackIntoBrief(committedTicket, analysis);
-      renderAll();
+      const { ticket: committedTicket, analysis, modeUsed } = await runSkillIngestion(
+        source,
+        content,
+        forceDemo
+      );
 
       contentInput.value = "";
-      const modeUsed = useLive ? "Gemini Live" : "Demo Mode";
       const mergeHint = analysis.mergeSuggestion
         ? ` Similar to ${analysis.mergeSuggestion.targetTicketId} — review merge suggestion below.`
         : "";
       setComposerStatus(
-        `Added ${committedId} under "${analysis.category}" (${modeUsed}).${mergeHint}`,
+        `Added ${committedTicket.id} under "${analysis.category}" (${modeUsed}).${mergeHint}`,
         true
       );
     } catch (err) {
@@ -1352,9 +1508,26 @@ Rules for mergeSuggestion:
     }
   }
 
+  function setComposerExpanded(expanded) {
+    if (!composerCard || !composerToggleBtn || !composerBody) return;
+    composerCard.classList.toggle("expanded", expanded);
+    composerToggleBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    composerBody.hidden = !expanded;
+    if (expanded) {
+      contentInput.focus();
+    }
+  }
+
   // =========================================================================
   // Event Listeners
   // =========================================================================
+  if (composerToggleBtn) {
+    composerToggleBtn.addEventListener("click", () => {
+      const isExpanded = composerToggleBtn.getAttribute("aria-expanded") === "true";
+      setComposerExpanded(!isExpanded);
+    });
+  }
+
   sourceSelect.addEventListener("change", updateNextIdBadge);
 
   feedbackForm.addEventListener("submit", (event) => {
@@ -1409,7 +1582,146 @@ Rules for mergeSuggestion:
     contentInput.value = "";
     setComposerStatus("Brief reset to the original 7 RocketShip tickets.", false);
     renderAll();
+    window.dispatchEvent(new CustomEvent("juno:reset"));
   });
+
+  // =========================================================================
+  // Public Bridge for Module 3 Agentic Conduit (juno-agent.js)
+  // =========================================================================
+  window.JunoBriefAPI = {
+    getGeminiKey,
+    getGeminiModel,
+    isLiveMode,
+    openGeminiModal,
+    openTicketPane,
+    closeTicketPane,
+    getSyncedAt() {
+      return lastSyncedAt;
+    },
+    getValidSources() {
+      return Array.from(sourceSelect.options).map((o) => o.value);
+    },
+    getDismissedMergePairs() {
+      return loadDismissedMerges();
+    },
+    isMergePairDismissed,
+    recordDismissedMergePair,
+    getBriefSnapshot() {
+      return {
+        syncedAt: lastSyncedAt,
+        categories: state.categories.map((cat) => ({
+          name: cat.name,
+          items: cat.items.map((item) => ({
+            id: item.id,
+            summary: item.summary,
+            ticketIds: [...item.ticketIds],
+            lowPriority: Boolean(item.lowPriority)
+          }))
+        })),
+        ticketCount: Object.keys(state.tickets).length,
+        totalOriginalReports: Object.values(state.tickets).reduce(
+          (sum, t) => sum + (Array.isArray(t.originals) ? t.originals.length : 1),
+          0
+        ),
+        pendingMerge: state.pendingMerge ? { ...state.pendingMerge } : null
+      };
+    },
+    getAllTickets() {
+      return Object.values(state.tickets).map((t) => ({
+        id: t.id,
+        source: t.source,
+        content: t.content,
+        originals: Array.isArray(t.originals) ? t.originals.map((o) => ({ ...o })) : []
+      }));
+    },
+    getTicket(ticketId) {
+      if (!ticketId) return null;
+      const key = Object.keys(state.tickets).find(
+        (k) => k.toLowerCase() === String(ticketId).trim().toLowerCase()
+      );
+      if (!key) return null;
+      const t = state.tickets[key];
+      return {
+        id: t.id,
+        source: t.source,
+        content: t.content,
+        originals: Array.isArray(t.originals) ? t.originals.map((o) => ({ ...o })) : []
+      };
+    },
+    async draftBriefEntry(source, content, forceDemo) {
+      return draftSkillIngestion(source, content, Boolean(forceDemo));
+    },
+    commitBriefEntry(draft) {
+      const result = commitDraftedFeedback(draft);
+      setComposerStatus(
+        `Juno Agent committed ${result.ticket.id} under "${result.analysis.category}" (${result.modeUsed}).`,
+        true
+      );
+      return result;
+    },
+    proposeTicketMerge(sourceTicketId, targetTicketId, reason, mergedSummary) {
+      const sourceTicket = this.getTicket(sourceTicketId);
+      const targetTicket = this.getTicket(targetTicketId);
+      if (!sourceTicket || !targetTicket) {
+        return {
+          proposed: false,
+          reason: `Could not find ${!sourceTicket ? sourceTicketId : targetTicketId} in the current brief.`
+        };
+      }
+      if (sourceTicket.id === targetTicket.id) {
+        return { proposed: false, reason: "Cannot propose merging a ticket with itself." };
+      }
+      if (isMergePairDismissed(sourceTicket.id, targetTicket.id)) {
+        return {
+          proposed: false,
+          humanLocked: true,
+          reason: `Human PM previously chose to keep ${sourceTicket.id} and ${targetTicket.id} separate (locked for 90 days).`
+        };
+      }
+      const targetLoc = findBulletContainingTicket(targetTicket.id);
+      const fallbackSummary = targetLoc ? targetLoc.item.summary : targetTicket.content;
+      const proposal = {
+        newTicketId: sourceTicket.id,
+        targetTicketId: targetTicket.id,
+        reason: String(reason || `Both ${sourceTicket.id} and ${targetTicket.id} report closely related feedback.`).trim(),
+        mergedSummary: enforceWordLimit(mergedSummary || fallbackSummary, 20)
+      };
+      state.pendingMerge = proposal;
+      saveState();
+      renderMergeBanner();
+      return { proposed: true, proposal };
+    },
+    executeTicketMerge(sourceTicketId, targetTicketId, mergedSummary) {
+      const s = this.getTicket(sourceTicketId);
+      const t = this.getTicket(targetTicketId);
+      if (!s || !t) {
+        return {
+          merged: false,
+          reason: `Could not find ${!s ? sourceTicketId : targetTicketId} in the current brief.`
+        };
+      }
+      return performTicketMerge(s.id, t.id, mergedSummary);
+    },
+    dismissTicketMerge(sourceTicketId, targetTicketId) {
+      recordDismissedMergePair(sourceTicketId, targetTicketId);
+      if (
+        state.pendingMerge &&
+        ((state.pendingMerge.newTicketId === sourceTicketId &&
+          state.pendingMerge.targetTicketId === targetTicketId) ||
+          (state.pendingMerge.newTicketId === targetTicketId &&
+            state.pendingMerge.targetTicketId === sourceTicketId))
+      ) {
+        state.pendingMerge = null;
+        saveState();
+        renderMergeBanner();
+      }
+      setComposerStatus(
+        `Kept ${sourceTicketId} and ${targetTicketId} as separate tickets.`,
+        false
+      );
+      return { dismissed: true, sourceTicketId, targetTicketId };
+    }
+  };
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {

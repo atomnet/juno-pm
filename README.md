@@ -26,7 +26,7 @@ This repo is my final project for the **AI Product Management Certification**. E
 - **Human eval rubric**, [`05-evals/human-rubric.md`](05-evals/human-rubric.md). From the Module 5 lab.
 
 ### M6 · Prove the AI Feature Is Worth Keeping
-- **Final presentation**, `final-presentation.html`. Built in the **Final Project Deliverables Builder** from the artifacts above.
+- **Final presentation**, [`final-presentation.html`](final-presentation.html). Live view at [atomnet.github.io/juno-pm/final-presentation.html](https://atomnet.github.io/juno-pm/final-presentation.html) (built in the **Final Project Deliverables Builder** from the artifacts above).
 
 ---
 

@@ -530,7 +530,7 @@ Converse with human PMs through the Juno Management Portal chat interface and us
             source: draft.source,
             category: draft.analysis.category,
             summary: draft.analysis.summary,
-            lowPriority: draft.analysis.lowPriority,
+            outOfScope: draft.analysis.outOfScope,
             mergeSuggestion: draft.analysis.mergeSuggestion
           }
         };
@@ -744,7 +744,7 @@ Converse with human PMs through the Juno Management Portal chat interface and us
           source: draft.source,
           category: draft.analysis.category,
           summary: draft.analysis.summary,
-          lowPriority: draft.analysis.lowPriority,
+          outOfScope: draft.analysis.outOfScope,
           mergeSuggestion: draft.analysis.mergeSuggestion,
           modeUsed: draft.modeUsed
         };
@@ -1233,12 +1233,12 @@ Converse with human PMs through the Juno Management Portal chat interface and us
         return { text: `Could not draft feedback: ${res.error}`, toolCalls: turnCtx.toolCalls, modeUsed: "Demo Mode" };
       }
       logHarnessEvent("tool", `draft_brief_entry (draft: auto) -> queued commit_feedback_entry (write: confirm)`, "warn");
-      const lpTag = res.lowPriority ? " `[Suggested: Low Priority]`" : "";
+      const oosTag = res.outOfScope ? " `[Suggested: Out of Scope]`" : "";
       const mergeNote = res.mergeSuggestion
         ? `\n- Looks similar to ${res.mergeSuggestion.targetTicketId}—you can review a merge after adding it.`
         : "";
       return {
-        text: `Here's a draft for **${res.tentativeId}** under **${res.category}**:\n- ${res.summary}${lpTag}${mergeNote}\n\nConfirm below to add it to the brief:`,
+        text: `Here's a draft for **${res.tentativeId}** under **${res.category}**:\n- ${res.summary}${oosTag}${mergeNote}\n\nConfirm below to add it to the brief:`,
         toolCalls: turnCtx.toolCalls,
         pendingConfirmation: turnCtx.pendingConfirmation,
         modeUsed: "Demo Mode"
@@ -1283,7 +1283,7 @@ Converse with human PMs through the Juno Management Portal chat interface and us
 
     // 7. Full brief overview / category summary (read · auto)
     if (
-      /\b(brief|overview|summary|summarize|all tickets|what'?s in|categories|status|everything|low priority|out of scope|pending merge)\b/i.test(
+      /\b(brief|overview|summary|summarize|all tickets|what'?s in|categories|status|everything|low priority|out of scope|needs review|pending merge)\b/i.test(
         lower
       ) &&
       !/\b(sso|saml|export|csv|safari|utc|timestamp|contractor|role|permission|payroll|gusto)\b/i.test(lower)
@@ -1291,18 +1291,18 @@ Converse with human PMs through the Juno Management Portal chat interface and us
       turnCtx.toolCalls.push({ name: "get_brief", sideEffect: "read", args: {} });
       const snap = await executeAgentTool("get_brief", {}, turnCtx);
 
-      if (/\b(low priority|out of scope)\b/i.test(lower)) {
-        const lpCat = snap.categories.find((c) => /low priority/i.test(c.name));
-        if (!lpCat || lpCat.items.length === 0) {
+      if (/\b(low priority|out of scope|needs review)\b/i.test(lower)) {
+        const oosCat = snap.categories.find((c) => /out of scope/i.test(c.name));
+        if (!oosCat || oosCat.items.length === 0) {
           return {
-            text: "There are currently no items tagged under Low Priority / Out of Scope.",
+            text: "There are currently no items tagged under Out of Scope / Needs Review.",
             toolCalls: turnCtx.toolCalls,
             modeUsed: "Demo Mode"
           };
         }
-        const lines = lpCat.items.map((item) => `- ${item.summary} (${item.ticketIds.join(", ")})`);
+        const lines = oosCat.items.map((item) => `- ${item.summary} (${item.ticketIds.join(", ")})`);
         return {
-          text: `**${lpCat.name}** (${lpCat.items.length}):\n${lines.join("\n")}`,
+          text: `**${oosCat.name}** (${oosCat.items.length}):\n${lines.join("\n")}`,
           toolCalls: turnCtx.toolCalls,
           modeUsed: "Demo Mode"
         };

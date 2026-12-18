@@ -18,7 +18,7 @@ Create order and organization out of customer feedback, internal feedback, and s
 - Keep responses succinct: 1 sentence max per bullet (<= 20 words). Do not include long-winded explanations, preambles, or filler commentary.
 - Ground every claim strictly in the provided feedback and cite the source item(s) for each bullet.
 - Never fabricate or embellish ticket text beyond what was provided.
-- If a request is too convoluted or outside the scope of reason for RocketShip (a B2B analytics and workflow SaaS product), place it under "Low Priority / Out of Scope" and tag it with lowPriority: true, briefly stating why in the same bullet.
+- Never rank or prioritize valid in-scope product requests. Only if a request falls outside RocketShip's PM-maintained out-of-scope rubric (clearly outside RocketShip's B2B analytics and workflow SaaS domain—e.g., HR payroll, hardware, legal services—or unintelligible/non-actionable noise), place it under "Out of Scope / Needs Review" and tag it with outOfScope: true (a non-binding suggestion overridable by a human PM), briefly stating why in the same bullet.
 - Detect when a newly added ticket is substantially similar to an existing ticket (same underlying bug, pain point, or feature request) so the human PM can choose whether to merge them.
 `.trim();
 
@@ -134,19 +134,19 @@ Create order and organization out of customer feedback, internal feedback, and s
             id: "b-1",
             summary: "Analytics CSV exports time out when pulling more than 10,000 rows.",
             ticketIds: ["TKT-1042"],
-            lowPriority: false
+            outOfScope: false
           },
           {
             id: "b-2",
             summary: "Exported reports show local browser time instead of UTC timestamps.",
             ticketIds: ["TKT-1049"],
-            lowPriority: false
+            outOfScope: false
           },
           {
             id: "b-3",
             summary: "The export button fails silently on Safari 17 with no error message.",
             ticketIds: ["TKT-1053"],
-            lowPriority: false
+            outOfScope: false
           }
         ]
       },
@@ -157,24 +157,24 @@ Create order and organization out of customer feedback, internal feedback, and s
             id: "b-4",
             summary: "Customers want SAML SSO on Pro or as an add-on; lack of SSO cost a renewal.",
             ticketIds: ["SLACK-88", "CUST-318"],
-            lowPriority: false
+            outOfScope: false
           },
           {
             id: "b-5",
             summary: "Three enterprise accounts requested read-only role permissions so contractors cannot edit workflows.",
             ticketIds: ["SLACK-91"],
-            lowPriority: false
+            outOfScope: false
           }
         ]
       },
       {
-        name: "Low Priority / Out of Scope",
+        name: "Out of Scope / Needs Review",
         items: [
           {
             id: "b-6",
             summary: "Request to build a full HR payroll and tax filing module is outside RocketShip's product scope.",
             ticketIds: ["CUST-311"],
-            lowPriority: true
+            outOfScope: true
           }
         ]
       }
@@ -195,7 +195,7 @@ Create order and organization out of customer feedback, internal feedback, and s
   const STORAGE_KEY_GEMINI_KEY = "juno_gemini_api_key";
   const STORAGE_KEY_GEMINI_MODEL = "juno_gemini_model";
   const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-  const LOW_PRIORITY_CATEGORY = "Low Priority / Out of Scope";
+  const OUT_OF_SCOPE_CATEGORY = "Out of Scope / Needs Review";
   const DISMISSED_MERGE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days per PRD Memory spec
 
   let lastSyncedAt = new Date().toISOString();
@@ -261,6 +261,20 @@ Create order and organization out of customer feedback, internal feedback, and s
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.tickets && Array.isArray(parsed.categories)) {
+          // Gracefully migrate legacy category/flag names from earlier sessions
+          for (const cat of parsed.categories) {
+            if (cat.name === "Low Priority / Out of Scope") {
+              cat.name = OUT_OF_SCOPE_CATEGORY;
+            }
+            if (Array.isArray(cat.items)) {
+              for (const item of cat.items) {
+                if (typeof item.outOfScope === "undefined" && typeof item.lowPriority !== "undefined") {
+                  item.outOfScope = Boolean(item.lowPriority);
+                  delete item.lowPriority;
+                }
+              }
+            }
+          }
           return parsed;
         }
       }
@@ -523,7 +537,7 @@ Create order and organization out of customer feedback, internal feedback, and s
       bullets: cat.items.map((item) => ({
         summary: item.summary,
         ticketIds: item.ticketIds,
-        lowPriority: item.lowPriority
+        outOfScope: item.outOfScope
       }))
     }));
 
@@ -549,9 +563,9 @@ ${JSON.stringify({ id: newTicket.id, source: newTicket.source, content: newTicke
 
 Return ONLY valid JSON matching this exact schema:
 {
-  "category": "Exact name of an existing category if it fits, 'Low Priority / Out of Scope' if convoluted/out-of-scope for RocketShip, or a concise new 2-4 word category name if it represents a genuinely new theme.",
+  "category": "Exact name of an existing category if it fits, 'Out of Scope / Needs Review' ONLY if it falls outside RocketShip's B2B analytics/workflow domain or is non-actionable noise, or a concise new 2-4 word category name if it represents a genuinely new theme.",
   "summary": "Concise 1-sentence bullet summary (<= 20 words), grounded strictly in the new ticket's content. If out of scope, briefly state why.",
-  "lowPriority": false,
+  "outOfScope": false,
   "mergeSuggestion": null OR {
     "targetTicketId": "ID of the single most similar existing ticket from EXISTING TICKETS",
     "reason": "Brief 1-sentence explanation of why these two tickets describe the same bug, pain point, or feature request.",
@@ -620,11 +634,14 @@ Rules for mergeSuggestion:
   }
 
   function normalizeAnalysisResult(result, newTicket) {
-    const lowPriority = Boolean(result.lowPriority) || result.category === LOW_PRIORITY_CATEGORY;
-    const category = lowPriority
-      ? LOW_PRIORITY_CATEGORY
+    const outOfScope =
+      Boolean(result.outOfScope || result.lowPriority) ||
+      result.category === OUT_OF_SCOPE_CATEGORY ||
+      result.category === "Low Priority / Out of Scope";
+    const category = outOfScope
+      ? OUT_OF_SCOPE_CATEGORY
       : (result.category || "General Feedback").trim();
-    const summary = enforceWordLimit(result.summary || summarizeFeedbackDemo(newTicket.content, lowPriority), 20);
+    const summary = enforceWordLimit(result.summary || summarizeFeedbackDemo(newTicket.content, outOfScope), 20);
 
     let mergeSuggestion = null;
     if (
@@ -644,7 +661,7 @@ Rules for mergeSuggestion:
       };
     }
 
-    return { category, summary, lowPriority, mergeSuggestion };
+    return { category, summary, outOfScope, mergeSuggestion };
   }
 
   // =========================================================================
@@ -849,8 +866,8 @@ Rules for mergeSuggestion:
     return OUT_OF_SCOPE_PATTERNS.some((regex) => regex.test(text));
   }
 
-  function detectCategoryDemo(text, lowPriority) {
-    if (lowPriority) return LOW_PRIORITY_CATEGORY;
+  function detectCategoryDemo(text, outOfScope) {
+    if (outOfScope) return OUT_OF_SCOPE_CATEGORY;
 
     const concepts = tokenizeConcepts(text);
     const lower = text.toLowerCase();
@@ -884,7 +901,7 @@ Rules for mergeSuggestion:
     let bestExistingCat = null;
     let bestExistingScore = 0;
     for (const cat of state.categories) {
-      if (cat.name === LOW_PRIORITY_CATEGORY) continue;
+      if (cat.name === OUT_OF_SCOPE_CATEGORY) continue;
       const catText = `${cat.name} ${cat.items.map((i) => i.summary).join(" ")}`;
       const { score } = computeSimilarity(text, catText);
       if (score > bestExistingScore) {
@@ -918,7 +935,7 @@ Rules for mergeSuggestion:
     return cleaned;
   }
 
-  function summarizeFeedbackDemo(rawText, lowPriority) {
+  function summarizeFeedbackDemo(rawText, outOfScope) {
     let text = rawText.replace(/\s+/g, " ").trim();
     // Strip common conversational prefixes for a tighter PM brief bullet
     text = text.replace(
@@ -926,7 +943,7 @@ Rules for mergeSuggestion:
       ""
     ).trim();
 
-    if (lowPriority) {
+    if (outOfScope) {
       let req = text
         .replace(
           /^(prospect asked if|customer asked if|user asked if|can|could|would be awesome if you)\s+(rocketship\s+)?(can\s+|could\s+|would\s+)?/i,
@@ -999,7 +1016,7 @@ Rules for mergeSuggestion:
     // Brief natural pause so the refresh feels deliberate and visible
     await new Promise((resolve) => setTimeout(resolve, 350));
 
-    const lowPriority = isOutOfScope(newTicket.content);
+    const outOfScope = isOutOfScope(newTicket.content);
     const mergeSuggestion = findSimilarTicketDemo(newTicket);
 
     // If a merge target exists, place the new ticket in the same category as the target
@@ -1007,13 +1024,13 @@ Rules for mergeSuggestion:
     let category;
     if (mergeSuggestion) {
       const matchLoc = findBulletContainingTicket(mergeSuggestion.targetTicketId);
-      category = matchLoc ? matchLoc.category.name : detectCategoryDemo(newTicket.content, lowPriority);
+      category = matchLoc ? matchLoc.category.name : detectCategoryDemo(newTicket.content, outOfScope);
     } else {
-      category = detectCategoryDemo(newTicket.content, lowPriority);
+      category = detectCategoryDemo(newTicket.content, outOfScope);
     }
 
-    const summary = summarizeFeedbackDemo(newTicket.content, lowPriority);
-    return { category, summary, lowPriority, mergeSuggestion };
+    const summary = summarizeFeedbackDemo(newTicket.content, outOfScope);
+    return { category, summary, outOfScope, mergeSuggestion };
   }
 
   // =========================================================================
@@ -1054,10 +1071,10 @@ Rules for mergeSuggestion:
       targetCategory = { name: analysis.category, items: [] };
       createdNewCategory = true;
 
-      // Always keep "Low Priority / Out of Scope" as the final section
-      const lowIdx = state.categories.findIndex((c) => c.name === LOW_PRIORITY_CATEGORY);
-      if (lowIdx !== -1 && analysis.category !== LOW_PRIORITY_CATEGORY) {
-        state.categories.splice(lowIdx, 0, targetCategory);
+      // Always keep "Out of Scope / Needs Review" as the final section
+      const oosIdx = state.categories.findIndex((c) => c.name === OUT_OF_SCOPE_CATEGORY);
+      if (oosIdx !== -1 && analysis.category !== OUT_OF_SCOPE_CATEGORY) {
+        state.categories.splice(oosIdx, 0, targetCategory);
       } else {
         state.categories.push(targetCategory);
       }
@@ -1067,7 +1084,7 @@ Rules for mergeSuggestion:
       id: `b-${state.nextBulletNum++}`,
       summary: analysis.summary,
       ticketIds: [newTicket.id],
-      lowPriority: analysis.lowPriority
+      outOfScope: analysis.outOfScope
     };
     targetCategory.items.push(newBullet);
 
@@ -1152,7 +1169,7 @@ Rules for mergeSuggestion:
         item.ticketIds = item.ticketIds.filter((id) => id !== sourceTicket.id);
         return item.ticketIds.length > 0;
       });
-      if (cat.items.length === 0 && cat.name !== LOW_PRIORITY_CATEGORY) {
+      if (cat.items.length === 0 && cat.name !== OUT_OF_SCOPE_CATEGORY) {
         state.categories.splice(cIdx, 1);
       }
     }
@@ -1285,11 +1302,11 @@ Rules for mergeSuggestion:
         citeWrap.appendChild(document.createTextNode(")"));
         li.appendChild(citeWrap);
 
-        if (item.lowPriority) {
-          const lp = document.createElement("span");
-          lp.className = "low-priority";
-          lp.textContent = "[Suggested: Low Priority]";
-          li.appendChild(lp);
+        if (item.outOfScope) {
+          const oos = document.createElement("span");
+          oos.className = "out-of-scope";
+          oos.textContent = "[Suggested: Out of Scope]";
+          li.appendChild(oos);
         }
 
         ul.appendChild(li);
@@ -1615,7 +1632,7 @@ Rules for mergeSuggestion:
             id: item.id,
             summary: item.summary,
             ticketIds: [...item.ticketIds],
-            lowPriority: Boolean(item.lowPriority)
+            outOfScope: Boolean(item.outOfScope)
           }))
         })),
         ticketCount: Object.keys(state.tickets).length,

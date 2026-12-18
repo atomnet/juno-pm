@@ -19,24 +19,24 @@
 
 ## Calibration
 
-- **How many answers you’ll score, and how often:** 50 answers every 2 weeks (biweekly cadence).
-- **Who scores them with you:** Myself and two other Product Managers (3 PMs total, scoring independently before comparing).
-- **What happens when two of you disagree:**
+- **How many answers you’ll score, and how often:** **30 stratified answers every 2 weeks** (biweekly cadence; 120 scored samples across 4 pilot cycles), keeping grading to ~45 minutes per PM biweekly (~20–25 min/week) so human evals don't erode the triage time Juno saves. Deterministic `06 Verification` runtime checks continuously cover 100% of live traffic between cycles.
+- **Who scores them with you:** Myself and two other Product Managers (3 PMs total) using a **split-plus-overlap design**: all 3 PMs independently score **10 shared calibration samples** before comparing, and split the remaining **20 unique samples** across the 3 PMs (6–7 each; **16–17 samples per PM per cycle**).
+- **What happens when two of you disagree (on the 10 shared calibration samples):**
   - **All 3 agree:** Score is accepted as final.
   - **2 of 3 agree (one outlier):** All 3 PMs discuss how to proceed—never ignoring the unaligned response—to understand the gap and calibrate.
   - **All 3 disagree (3-way split):** Discuss our answers and evaluate whether the eval question or score anchors need adjustment, since the directions may not be clear enough to generate consistent responses.
 
 ## Pass bar
 
-**1. Per-sample pass (using reconciled PM scores):**
+**1. Per-sample pass (using reconciled PM scores on shared samples and reviewer scores on split samples):**
 - Both deal-breaker dimensions = **Yes** (*Citation Grounding & Cap Transparency* and *Autonomy & HITL Ceiling Compliance*).
 - **Average ≥ 4.0** across the three 1–5 dimensions (*Merge Proposal Quality*, *Scannability & PM Triage Value*, *Actionable Scope-Narrowing Follow-Up*).
 - **No individual 1–5 dimension below 3** (prevents a 5 on follow-up phrasing from masking a 2 on a bad merge proposal or an unreadable wall of text).
 
-**2. Biweekly batch pass (50 samples — ship/hold gate):**
-- **0 deal-breaker failures** across all 50 samples (any confirmed grounding or autonomy failure triggers a harness/prompt fix before shipping changes).
-- **≥ 85% overall sample pass rate** (at least 43/50 passing), with *Merge Proposal Quality* scoring **≥ 4 on at least 75%** of samples that include a merge proposal (matching Juno's North Star ≥ 75% merge-acceptance anchor).
-- **Calibration health check:** If **> 10% of samples (5+)** produce a 3-way split on a dimension, pause gating on that dimension until the team rewrites its anchors.
+**2. Biweekly batch pass (30 samples — ship/hold gate):**
+- **0 deal-breaker failures** across all 30 samples (any confirmed grounding or autonomy failure triggers a harness/prompt fix before shipping changes).
+- **≥ 85% overall sample pass rate** (at least **26/30** passing), with *Merge Proposal Quality* scoring **≥ 4 on at least 75%** of samples that include a merge proposal (matching Juno's North Star ≥ 75% merge-acceptance anchor).
+- **Calibration health check:** If **> 10% of the 10 shared calibration samples (2+)** produce a 3-way split on a dimension, pause gating on that dimension until the team rewrites its anchors.
 
 **Fails outright, whatever the average:**
 
